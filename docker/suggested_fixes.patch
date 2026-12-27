@@ -1,0 +1,86 @@
+--- a/src/collision_probability_estimation/np_impl/coll_state_overlap.py
++++ b/src/collision_probability_estimation/np_impl/coll_state_overlap.py
+@@ -281,13 +281,20 @@
+         theta_gauss = delta_theta + theta_mean
+         theta_jacobian = THETA_NSTD * theta_std
+         rot_theta = build_rotation_matrices(delta_theta)
+-        obs2_rot = obs2 @ rot_theta
++        obs2_mid = obs2_center[..., None, :]
++        obs2_rot = (obs2 - obs2_mid) @ rot_theta + obs2_mid  # turn the obstacle about its centre
+         obs1_ext = np.broadcast_to(
+             obs1[*[None] * (obs2_rot.ndim - obs1.ndim)],
+             (obs2_rot.shape[:-2] + obs1.shape[-2:]),
+         )
+ 
+         collvol, points = collision_polygon(obs1_ext, obs2_rot)
++        # p(x, y | theta): shifted mean and reduced covariance
++        gain = rel_cov[..., :2, 2] / rel_cov[..., 2:3, 2]
++        points[..., 0, :2] += delta_theta[..., None] * gain
++        rel_cov = rel_cov.copy()
++        rel_cov[..., :2, :2] -= gain[..., :, None] * rel_cov[..., 2:3, :2]
++        rel_cov[..., :2, 2] = rel_cov[..., 2, :2] = 0.0
+     else:
+         collvol, points = collision_polygon(obs1, obs2)
+         collvol = collvol[None]
+--- a/src/collision_probability_estimation/np_impl/coll_trajectories.py
++++ b/src/collision_probability_estimation/np_impl/coll_trajectories.py
+@@ -386,9 +386,10 @@
+         E_vn_trunc = -v_n_mean * F_vn + v_n_std * phi  # (num_quad,T,1,8)
+ 
+         # --- PDF of position at each edge point ---
+-        delta_pdf = edge_points[..., :2]  # (num_quad,T,1,8,2)
++        shift = cov_x[..., :2, 2] / cov_x[..., 2:3, 2]  # d E[x, y | theta] / d theta
++        delta_pdf = edge_points[..., :2] - edge_points[..., 2:3] * shift[..., None, :]  # (num_quad,T,1,8,2)
+ 
+-        cov_xiftheta = cov_x[..., :2, :2] + (cov_x[..., :2, 2:3] @ cov_x[..., 2:3, :2]) / cov_x[..., 2:3, 2:3]
++        cov_xiftheta = cov_x[..., :2, :2] - (cov_x[..., :2, 2:3] @ cov_x[..., 2:3, :2]) / cov_x[..., 2:3, 2:3]
+         inv_cov_x = np.linalg.inv(cov_xiftheta)  # (T,3,3)
+         det_cov_x = np.linalg.det(cov_xiftheta)  # (T,)
+         mahal = np.sum(delta_pdf @ inv_cov_x * delta_pdf, axis=-1)
+--- a/src/collision_probability_estimation/torch_impl/coll_state_overlap.py
++++ b/src/collision_probability_estimation/torch_impl/coll_state_overlap.py
+@@ -511,13 +511,23 @@
+ 
+         # Build rotation matrices
+         rot_theta = build_rotation_matrices(delta_theta)
+-        obs2_rot = obs2 @ rot_theta
++        obs2_mid = obs2_center.unsqueeze(-2)
++        obs2_rot = (obs2 - obs2_mid) @ rot_theta + obs2_mid  # turn the obstacle about its centre
+ 
+         ndim_diff = obs2_rot.ndim - obs1.ndim
+         obs1_exp = obs1.view((1,) * ndim_diff + obs1.shape).expand(obs2_rot.shape[:-2] + obs1.shape[-2:])
+         # obs1_exp = obs1_exp
+ 
+         collvol, points = collision_polygon(obs1_exp, obs2_rot)
++        # p(x, y | theta): shifted mean and reduced covariance
++        gain = rel_cov[..., :2, 2] / rel_cov[..., 2:3, 2]
++        shift = torch.zeros_like(points)
++        shift[..., 0, :2] = delta_theta[..., None] * gain
++        points = points + shift
++        rel_cov = rel_cov.clone()
++        rel_cov[..., :2, :2] -= gain[..., :, None] * rel_cov[..., 2:3, :2]
++        rel_cov[..., :2, 2] = 0.0
++        rel_cov[..., 2, :2] = 0.0
+     else:
+         collvol, points = collision_polygon(obs1, obs2)
+         collvol = collvol.unsqueeze(0)
+--- a/src/collision_probability_estimation/torch_impl/coll_trajectories.py
++++ b/src/collision_probability_estimation/torch_impl/coll_trajectories.py
+@@ -510,14 +510,15 @@
+             E_vn_trunc = -v_n_mean * F_vn + v_n_std * phi
+ 
+             # PDF of position at each edge point
+-            delta_pdf = edge_points[..., :2]  # (num_nodes, ..., n_edges, 2)
++            shift = cov_x[..., :2, 2] / cov_x[..., 2:3, 2]  # d E[x, y | theta] / d theta
++            delta_pdf = edge_points[..., :2] - edge_points[..., 2:3] * shift[..., None, :]
+ 
+             # Marginalize orientation: cov(x,y | theta)
+             cov_xy = cov_x[..., :2, :2]
+             cov_xy_theta = cov_x[..., :2, 2:3]
+             cov_theta = cov_x[..., 2:3, 2:3]
+ 
+-            cov_xiftheta = cov_xy + (cov_xy_theta @ cov_xy_theta.mT) / cov_theta
++            cov_xiftheta = cov_xy - (cov_xy_theta @ cov_xy_theta.mT) / cov_theta
+             try:
+                 L = torch.linalg.cholesky(cov_xiftheta)
+                 inv_cov_x = torch.cholesky_inverse(L)
