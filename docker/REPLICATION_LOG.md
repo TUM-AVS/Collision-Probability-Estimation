@@ -118,8 +118,9 @@ covariance are confirmed in the source.
 
 ## Test of this branch
 
-Second computer (2 CPU cores, 2026-12-27), same commit 60bc52a. The complete demo took about 14 minutes and gave the numbers of the
-table above, except the times and the Monte Carlo rows that use other sample numbers; again 5 of 9 criteria and `RESULT: FAIL`.
+Second computer (2 CPU cores, 2026-12-27), same commit 60bc52a. The complete demo took about 14 minutes and gave the
+probabilities of the table above; only the times and the torch Monte Carlo values, which change from run to run, differ. Again 5 of 9
+criteria pass and the demo ends with `RESULT: FAIL`. A build from a fresh clone of this branch gave the same.
 `docker/check_fixes.py` and `docker/suggested_fixes.patch` are new here (`run_demo.sh fixes`). We wrote the expected values before the first run.
 
 **Conventions we looked for.** Turning the obstacle about the origin is right if the ego stands at the origin and the heading error is
